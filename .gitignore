@@ -1,0 +1,29 @@
+# Generated synthetic data
+data/synthetic/*
+!data/synthetic/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Environment variables and credentials
+.env
+.env.*
+*.pem
+*.key
+.databrickscfg
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
