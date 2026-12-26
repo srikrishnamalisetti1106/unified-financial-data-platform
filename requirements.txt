@@ -1,1 +1,7 @@
-# The data generators use only the Python standard library.
+pandas
+numpy
+faker
+pyarrow
+pyyaml
+pytest
+python-dotenv

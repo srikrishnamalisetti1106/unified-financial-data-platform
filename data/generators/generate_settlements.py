@@ -1,29 +1,58 @@
-"""Generate next-day settlement records from payments.csv. Declines never settle."""
-import argparse
-import csv
+"""Generate processor payout lines from captured gateway charges.
+
+Gateway_A charges 2.9% and Gateway_B charges 3%, plus 30 cents per capture.
+Fees are rounded half up and booked on the first payout line. net_amount_cents
+is the amount actually paid on the line, including any simulated shortfall.
+"""
 from datetime import datetime, timedelta
-from pathlib import Path
+
+if __package__:
+    from . import _simulation as sim
+else:
+    import _simulation as sim
+
+
+FIELDS = ("settlement_line_id batch_id provider gateway_transaction_id payment_id "
+          "settled_at available_at gross_cents fee_cents net_amount_cents currency")
+
+
+def settlement_rows(transactions):
+    for txn in transactions:
+        if txn["transaction_type"] != "charge" or txn["gateway_status"] != "captured":
+            continue
+        gross = int(txn["amount_cents"])
+        rate = {"Gateway_A": 29, "Gateway_B": 30}[txn["provider"]]
+        fee = (gross * rate + 500) // 1000 + 30
+        case = sim.case_for(txn["order_id"])
+        if case in ("split_payout", "late_callback_shortfall"):
+            # Allocate the example's $40/$47 net split proportionally in cents.
+            first_gross = fee + (gross - fee) * 40 // 87
+            parts = [first_gross, gross - first_gross]
+        elif int(txn["order_id"][1:]) % 13 == 0:
+            parts = [gross // 2, gross - gross // 2]
+        else:
+            parts = [gross]
+        processed = datetime.fromisoformat(txn["processed_at"])
+        for index, line_gross in enumerate(parts, 1):
+            settled = processed + timedelta(days=index)
+            line_fee = fee if index == 1 else 0
+            actual_net = line_gross - line_fee
+            if case == "late_callback_shortfall" and index == len(parts):
+                actual_net -= 200
+            yield {
+                "settlement_line_id": f"S-{txn['gateway_transaction_id']}-{index}",
+                "batch_id": f"B-{txn['provider']}-{txn['currency']}-{settled.date()}",
+                "provider": txn["provider"], "gateway_transaction_id": txn["gateway_transaction_id"],
+                "payment_id": txn["payment_id"], "settled_at": settled.isoformat(),
+                "available_at": (settled + timedelta(hours=1)).isoformat(),
+                "gross_cents": line_gross, "fee_cents": line_fee,
+                "net_amount_cents": actual_net, "currency": txn["currency"],
+            }
 
 
 def generate(out):
-    with (out / "payments.csv").open(encoding="utf8", newline="") as src, (out / "settlements.csv").open("w", encoding="utf8", newline="") as dst:
-        w = csv.writer(dst)
-        w.writerow("settlement_id payment_id settled_at gross_cents fee_cents net_cents currency".split())
-        for p in csv.DictReader(src):
-            if p["status"] != "captured":
-                continue
-            pid = p["payment_id"]
-            amount = int(p["amount_cents"])
-            # Split selected payments into two captures, preserving every cent.
-            parts = [amount // 2, amount - amount // 2] if int(pid[1:]) % 13 == 0 else [amount]
-            settled = datetime.fromisoformat(p["paid_at"]) + timedelta(days=1)
-            for k, gross in enumerate(parts, 1):
-                # Synthetic pricing: 2.9% rounded half up plus 30 cents per capture.
-                fee = (gross * 29 + 500) // 1000 + 30
-                w.writerow([f"S{pid[1:]}-{k}", pid, settled.isoformat(), gross, fee, gross - fee, p["currency"]])
+    sim.write_rows(out, "settlements.csv", FIELDS, settlement_rows(sim.read_rows(out, "gateway_transactions.csv")))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path("data"))
-    generate(parser.parse_args().out)
+    generate(sim.parser(__doc__).parse_args().out)

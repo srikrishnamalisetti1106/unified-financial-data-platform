@@ -1,1 +1,18 @@
-{}
+project:
+  name: unified-finance-data-platform
+  environment: dev
+
+data:
+  synthetic_path: data/synthetic
+  format: csv
+
+sources:
+  - payments
+  - settlements
+  - ledgers
+  - refunds_chargebacks
+
+medallion:
+ bronze: bronze
+ silver: silver
+ gold: gold
